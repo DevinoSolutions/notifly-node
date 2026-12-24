@@ -119,4 +119,4 @@ jobs:
           if [ "${PRERELEASE}" = "true" ]; then
             dist_tag=next
           fi
-          npm publish release-pack/*.tgz --provenance --access public --tag "${dist_tag}"
+          npm publish ./release-pack/*.tgz --provenance --access public --tag "${dist_tag}"
