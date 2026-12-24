@@ -35,7 +35,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  # The checks and the pack run in a job with no publish identity; the `publish` job below only
+  # publishes the tarball this job uploads.
+  verify:
     # Releases publish their tag; manual runs are limited to main so an unreviewed branch can
     # never be published through the trusted publisher.
     if: github.event_name == 'release' || github.ref == 'refs/heads/main'
@@ -43,7 +45,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write # required for npm trusted publishing (OIDC) and provenance
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -74,6 +75,42 @@ jobs:
           npm ci
           npm test
 
+      - name: Pack
+        run: |
+          mkdir -p release-pack
+          npm pack --pack-destination release-pack
+          ls -l release-pack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-pack
+          path: release-pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # required for npm trusted publishing (OIDC) and provenance
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          # Trusted publishing needs Node >= 22.14.0 and npm >= 11.5.1.
+          node-version: "22.22.1"
+          registry-url: https://registry.npmjs.org
+
+      - name: Install the pinned npm CLI (setup-node's bundled npm predates OIDC publishing)
+        run: npm install -g npm@11.16.0 && npm --version
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-pack
+          path: release-pack
+
       - name: Publish to npm (trusted publishing + provenance)
         env:
           PRERELEASE: ${{ github.event_name == 'release' && github.event.release.prerelease }}
@@ -82,4 +119,4 @@ jobs:
           if [ "${PRERELEASE}" = "true" ]; then
             dist_tag=next
           fi
-          npm publish --provenance --access public --tag "${dist_tag}"
+          npm publish ./release-pack/*.tgz --provenance --access public --tag "${dist_tag}"
